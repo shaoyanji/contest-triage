@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+*.pyc
+.venv/
+pocs/
+triage.md
+triage.json
