@@ -52,6 +52,33 @@ def installations(principal: Principal = Depends(require_principal), db: Session
     ]
 
 
+@router.get("/github/repos")
+def repos(principal: Principal = Depends(require_principal), db: Session = Depends(get_db)) -> list[dict]:
+    """Repositories the org's installations can read, for the repo picker."""
+    s = get_settings()
+    out: list[dict] = []
+    for inst in dal.list_installations(principal.org_id, db):
+        if inst.suspended:
+            continue
+        try:
+            with _http(s.github_api_url) as client:
+                tok = github_app.installation_token(inst.installation_id, client=client).token
+                r = client.get(
+                    "/installation/repositories",
+                    params={"per_page": 100},
+                    headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json"},
+                )
+        except github_app.GitHubAppError as exc:
+            log.warning("listing repos for installation %s failed: %s", inst.installation_id, exc)
+            continue
+        if r.status_code == 200:
+            out += [
+                {"full_name": x["full_name"], "private": x["private"], "default_branch": x.get("default_branch", "")}
+                for x in r.json().get("repositories", [])
+            ]
+    return out
+
+
 def _user_can_see_installation(code: str, installation_id: int) -> bool:
     """Exchange the OAuth ``code`` and check the user's own installation list."""
     s = get_settings()

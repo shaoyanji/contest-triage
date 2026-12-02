@@ -1,4 +1,4 @@
-# Local stack: postgres, redis, api, worker (and web once M3 lands).
+# Local stack: postgres, redis, migrations, api, worker, web.
 #   cp .env.example .env    # from the repo root
 #   docker compose -f infra/docker-compose.yml up --build
 name: contest-triage
@@ -74,6 +74,23 @@ services:
         condition: service_healthy
     tmpfs:
       - /tmp/ct-scans:size=2g,mode=1777
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-slim}
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:-}
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      API_URL: http://api:8000
+    ports: ["3000:3000"]
+    depends_on:
+      api:
+        condition: service_healthy
 
 volumes:
   pgdata:

@@ -274,3 +274,24 @@ def test_worker_uses_installation_token_for_claimed_owner(github_api, client, ma
     assert minted == [42]
     other, _ = make_org("Other")
     assert jobs._token_for(other, db, "acme") == ""
+
+
+def test_repo_picker_lists_installation_repos(github_api, client, make_org, monkeypatch):
+    from ct_api import github_app
+    from ct_api.github_app import InstallationToken, sign_state
+    from ct_api.routes import github as routes
+
+    org_id, key = make_org()
+    _callback(client, sign_state(str(org_id)))
+    monkeypatch.setattr(github_app, "installation_token",
+                        lambda iid, **kw: InstallationToken("ghs_x", datetime.now(timezone.utc)))
+
+    def handler(request):
+        assert request.headers["authorization"] == "Bearer ghs_x"
+        return httpx.Response(200, json={"repositories": [{"full_name": "acme/vault", "private": True}]})
+
+    monkeypatch.setattr(routes, "_http", lambda base: httpx.Client(base_url=base, transport=httpx.MockTransport(handler)))
+    r = client.get("/v1/github/repos", headers={"Authorization": f"Bearer {key}"})
+    assert r.json() == [{"full_name": "acme/vault", "private": True, "default_branch": ""}]
+    _, other = make_org("Other")
+    assert client.get("/v1/github/repos", headers={"Authorization": f"Bearer {other}"}).json() == []
