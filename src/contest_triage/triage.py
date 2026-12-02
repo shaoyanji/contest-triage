@@ -7,13 +7,21 @@ they are, so you spend your contest hours on the ones that will actually pay.
 The ranking is deliberately explainable. Every score is a sum of named
 contributions, and the report prints them, so you can argue with the tool
 instead of guessing why it ranked something low.
+
+v0.1.0 adds three signals that the v0.0.1 weights could not express:
+
+* **documented** — the invariant came from a comment or NatSpec, so the
+  protocol itself claimed it holds. Breaking a documented invariant is the
+  cleanest finding shape there is.
+* **regression** — the guard existed in a base version and does not now. A diff
+  is the strongest evidence a judge can be handed.
+* **unguarded** — the function is externally callable with no guard at all.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Sequence
 
 from .invariants import Invariant, InvariantKind
 
@@ -62,8 +70,17 @@ class Candidate:
     privileged: bool = False
     # Does it need an unlikely external condition?
     conditional: bool = False
+    # Is this a guard that existed in a base version and no longer does?
+    regression: bool = False
+    # Is the function externally callable with no guard at all?
+    unguarded: bool = False
     notes: str = ""
     poc: str = ""
+
+    @property
+    def documented(self) -> bool:
+        """The invariant came from a comment or NatSpec, not a guard."""
+        return self.invariant is not None and self.invariant.source == "comment"
 
     def score(self) -> tuple[float, list[tuple[str, float]]]:
         """Return the total score and the named contributions that made it."""
@@ -88,6 +105,20 @@ class Candidate:
         # A PoC is the single strongest signal in a competitive audit.
         if self.poc:
             parts.append(("has PoC", 12.0))
+
+        # A regression has a diff attached, which judges reward.
+        if self.regression:
+            parts.append(("regression vs base", 14.0))
+
+        # A documented invariant is the protocol's own claim, so breaking it is
+        # unambiguous. This is the cleanest finding shape available.
+        if self.documented:
+            parts.append(("documented invariant", 8.0))
+
+        # An unguarded external function is a lead, not a finding, so it is a
+        # small nudge rather than a bonus.
+        if self.unguarded:
+            parts.append(("no guard at all", 4.0))
 
         # Invariant kind nudges: access-control and bound violations pay best.
         if self.invariant is not None:
@@ -123,6 +154,9 @@ class Candidate:
             "confidence": self.confidence,
             "privileged": self.privileged,
             "conditional": self.conditional,
+            "regression": self.regression,
+            "unguarded": self.unguarded,
+            "documented": self.documented,
             "score": total,
             "score_breakdown": [{"reason": r, "points": round(p, 2)} for r, p in parts],
             "invariant": self.invariant.to_dict() if self.invariant else None,
@@ -138,6 +172,10 @@ class TriageReport:
     scope_name: str
     candidates: list[Candidate] = field(default_factory=list)
     invariants: list[Invariant] = field(default_factory=list)
+    # Which parser ran, so the report never overstates its own confidence.
+    backends: dict[str, str] = field(default_factory=dict)
+    # Suppressions applied, for the "Dropped" section.
+    suppressions: list[dict[str, object]] = field(default_factory=list)
 
     def ranked(self) -> list[Candidate]:
         """Candidates sorted by score, highest first."""
@@ -164,9 +202,11 @@ class TriageReport:
                 "candidates": len(self.candidates),
                 "actionable": len(self.actionable()),
                 "status_counts": self.status_counts(),
+                "backends": self.backends,
             },
             "candidates": [c.to_dict() for c in self.ranked()],
             "invariants": [i.to_dict() for i in self.invariants],
+            "suppressions": self.suppressions,
         }
 
     def to_markdown(self) -> str:
@@ -186,6 +226,9 @@ def render_markdown(report: TriageReport) -> str:
     if report.status_counts():
         parts = ", ".join(f"{k} ×{v}" for k, v in report.status_counts().items())
         lines.append(f"Status: {parts}")
+    if report.backends:
+        parts = ", ".join(f"{k}: {v}" for k, v in report.backends.items())
+        lines.append(f"Parser: {parts}")
     lines.append("")
 
     if actionable:
@@ -215,12 +258,13 @@ def render_markdown(report: TriageReport) -> str:
     if report.invariants:
         lines.append("## Extracted invariants")
         lines.append("")
-        lines.append("| Kind | Location | Function | Expression |")
-        lines.append("| --- | --- | --- | --- |")
+        lines.append("| Kind | Location | Function | Expression | Source |")
+        lines.append("| --- | --- | --- | --- | --- |")
         for i in report.invariants:
             expr = i.expression.replace("|", "\\|")[:80]
+            fn = i.qualified_function or "—"
             lines.append(
-                f"| `{i.kind.value}` | `{i.location}` | {i.function or '—'} | `{expr}` |"
+                f"| `{i.kind.value}` | `{i.location}` | {fn} | `{expr}` | {i.source} |"
             )
         lines.append("")
 
