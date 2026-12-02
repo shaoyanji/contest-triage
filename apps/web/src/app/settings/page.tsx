@@ -1,8 +1,8 @@
-import { buttonGhost, Card, PageTitle, when } from "@/components/ui";
+import { button, buttonGhost, Card, PageTitle, when } from "@/components/ui";
 import { apiJson } from "@/lib/api";
 import type { ApiKey, Installation, Me, Usage } from "@/lib/types";
 import { connectGithub } from "../onboarding/actions";
-import { revokeKey } from "./actions";
+import { openPortal, revokeKey, startCheckout } from "./actions";
 import { NewKeyForm } from "./key-form";
 
 function limit(n: number | null) {
@@ -10,7 +10,7 @@ function limit(n: number | null) {
 }
 
 export default async function SettingsPage({ searchParams }: PageProps<"/settings">) {
-  const { github } = await searchParams;
+  const { github, billing } = await searchParams;
   const me = await apiJson<Me>("/v1/me");
   const [usage, keys, installs] = await Promise.all([
     apiJson<Usage>(`/v1/orgs/${me.org.id}/usage`),
@@ -36,7 +36,35 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
             <dt className="text-zinc-500">Period started</dt>
             <dd>{when(usage.period_start)}</dd>
           </dl>
-          <div id="billing" />
+          <div id="billing" className="mt-5 border-t border-zinc-100 pt-4">
+            {billing === "success" && <p className="mb-3 text-sm text-emerald-700">Payment received; your plan updates within a few seconds.</p>}
+            {billing === "unavailable" && <p className="mb-3 text-sm text-red-600">Billing is not configured on this deployment yet.</p>}
+            {billing === "error" && <p className="mb-3 text-sm text-red-600">Stripe did not accept the request. Try again.</p>}
+            {usage.plan === "free" ? (
+              <div className="grid grid-cols-3 gap-3 text-sm">
+                {[
+                  ["pro", "Pro", "$49/mo", "Unlimited scans, private repos, LLM pass"],
+                  ["team", "Team", "$199/mo", "5 seats, larger LLM budget, shared corpus"],
+                ].map(([id, name, price, blurb]) => (
+                  <form key={id} action={startCheckout} className="rounded-md border border-zinc-200 p-3">
+                    <input type="hidden" name="plan" value={id} />
+                    <p className="font-medium">{name} <span className="text-zinc-500">{price}</span></p>
+                    <p className="mt-1 text-xs text-zinc-500">{blurb}</p>
+                    <button className={`${button} mt-3`}>Upgrade</button>
+                  </form>
+                ))}
+                <div className="rounded-md border border-zinc-200 p-3">
+                  <p className="font-medium">Enterprise</p>
+                  <p className="mt-1 text-xs text-zinc-500">Self-hosted, SSO, custom limits</p>
+                  <a href="mailto:sales@contest-triage.dev" className={`${buttonGhost} mt-3 inline-block`}>Contact us</a>
+                </div>
+              </div>
+            ) : (
+              <form action={openPortal}>
+                <button className={buttonGhost}>Manage billing</button>
+              </form>
+            )}
+          </div>
         </Card>
         <Card title="GitHub">
           {github === "connected" && <p className="mb-3 text-sm text-emerald-700">GitHub App connected.</p>}

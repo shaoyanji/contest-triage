@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from contest_triage import __version__ as engine_version
 
-from .routes import github, orgs, scans, suppressions
+from .routes import billing, github, orgs, scans, suppressions
 from .settings import get_settings
 
 
@@ -36,6 +36,7 @@ def create_app() -> FastAPI:
     app.include_router(suppressions.router)
     app.include_router(orgs.router)
     app.include_router(github.router)
+    app.include_router(billing.router)
     return app
 
 

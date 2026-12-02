@@ -16,10 +16,11 @@ import uuid
 from pathlib import Path
 
 from ct_api import dal, errors, system
+from ct_api import stripe_billing
 from ct_api.billing import llm_limit_for
 from ct_api.db import get_engine, get_sessionmaker
 from ct_api.learning import engine_payload
-from ct_api.models import Scan, utcnow
+from ct_api.models import Org, Scan, utcnow
 from ct_api.plans import get_plan
 from ct_api.settings import get_settings
 from ct_api.sources import parse_repo_url
@@ -130,6 +131,9 @@ def persist(db, scan: Scan, result: dict) -> None:
     dal.record_usage(org_id, db, "scan", 1, scan.id)
     if result.get("llm_invariants"):
         dal.record_usage(org_id, db, "llm_invariants", int(result["llm_invariants"]), scan.id)
+        org = db.get(Org, org_id)
+        if org is not None:
+            stripe_billing.report_llm_usage(org, int(result["llm_invariants"]), scan.id)
     if scan.source_kind == "upload":
         dal.delete_upload(org_id, db, scan.id)
     scan.status = "complete"
