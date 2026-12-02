@@ -9,15 +9,25 @@ declares — ``require``/``revert``/``assert`` in Solidity, ``require!``/
 ``constraint`` in Anchor — and turns them into a checkable list. Each invariant
 carries the file, line and the raw expression, so a candidate finding can be
 traced back to the constraint it violates.
+
+Two extraction backends live behind the same API:
+
+* ``parser.py`` — tree-sitter grammars, the default when installed. Knows about
+  contracts, modifiers, inheritance and Anchor account attributes.
+* the regexes in this module — the fallback, and the v0.0.1 behaviour. Works
+  with no toolchain at all.
+
+``extract_from_scope`` uses tree-sitter when it can and records which backend
+ran, so a report never overstates how much it actually understood.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Sequence
 
 
 class Language(str, Enum):
@@ -47,10 +57,24 @@ class Invariant:
     line: int
     function: str = ""
     message: str = ""
+    # Column, so two guards on the same line stay distinct.
+    column: int = 0
+    # Enclosing contract (Solidity) or struct (Anchor), when known.
+    contract: str = ""
+    # "tree-sitter", "regex" or "comment" — how this invariant was found.
+    source: str = "regex"
+    # The raw source text of the guard, for the report and the PoC comment.
+    raw: str = ""
 
     @property
     def location(self) -> str:
         return f"{self.file}:{self.line}"
+
+    @property
+    def qualified_function(self) -> str:
+        if self.contract and self.function:
+            return f"{self.contract}.{self.function}"
+        return self.function or self.contract
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -58,9 +82,14 @@ class Invariant:
             "kind": self.kind.value,
             "file": self.file,
             "line": self.line,
+            "column": self.column,
             "function": self.function,
+            "contract": self.contract,
+            "qualified_function": self.qualified_function,
             "message": self.message,
             "location": self.location,
+            "source": self.source,
+            "raw": self.raw or self.expression,
         }
 
 
@@ -79,19 +108,50 @@ class Scope:
         "**/mocks/**",
         "**/*.t.sol",
     )
+    # Extra paths to skip, e.g. from a contest README's out-of-scope list.
+    extra_exclude: tuple[str, ...] = ()
 
     def files(self) -> list[Path]:
-        """Resolve the in-scope files, sorted for determinism."""
+        """Resolve the in-scope files, sorted for determinism.
+
+        Exclusion is checked two ways, because glob matching alone is not
+        enough: ``**/node_modules/**`` does not match a top-level
+        ``node_modules/x.sol`` (there is no leading directory to consume), so a
+        repo whose dependencies sit at the root would be scanned in full. The
+        directory-name check catches that case.
+        """
         out: set[Path] = set()
         for pattern in self.include:
             for p in self.root.glob(pattern):
                 if not p.is_file():
                     continue
                 rel = p.relative_to(self.root).as_posix()
-                if any(p.match(ex) or Path(rel).match(ex) for ex in self.exclude):
+                if self._excluded(p, rel):
                     continue
                 out.add(p)
         return sorted(out)
+
+    def _excluded(self, path: Path, rel: str) -> bool:
+        """Is this file out of scope?"""
+        # Glob match, both against the absolute path and the relative one.
+        if any(path.match(ex) or Path(rel).match(ex) for ex in self.exclude):
+            return True
+        if any(
+            Path(rel).match(ex) or rel.startswith(ex.rstrip("/") + "/")
+            for ex in self.extra_exclude
+        ):
+            return True
+        # Directory-name match, which catches a top-level excluded directory
+        # that the ``**/name/**`` glob misses.
+        parts = rel.split("/")[:-1]
+        for ex in self.exclude:
+            name = ex.strip("*").strip("/")
+            if not name or "/" in name:
+                continue
+            if name in parts:
+                return True
+            # Suffix patterns like "*.t.sol" are handled by the glob above.
+        return False
 
 
 def detect_language(path: Path) -> Language:
@@ -106,17 +166,20 @@ def detect_language(path: Path) -> Language:
 # --- Solidity -----------------------------------------------------------
 
 _SOL_FUNC = re.compile(r"\bfunction\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
-_SOL_REQUIRE = re.compile(r"\brequire\s*\((?P<expr>.*?)(?:,\s*(?P<msg>\"[^\"]*\"|'[^']*'))?\)\s*;", re.S)
-_SOL_REVERT = re.compile(r"\brevert\s*(?:\(\s*(?P<msg>\"[^\"]*\"|'[^']*')?\s*\))?\s*;")
-_SOL_ASSERT = re.compile(r"\bassert\s*\((?P<expr>.*?)\)\s*;", re.S)
+_SOL_MODIFIER = re.compile(r"\bmodifier\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_SOL_CONTRACT = re.compile(r"\b(?:contract|library|interface)\s+([A-Za-z_][A-Za-z0-9_]*)")
+_SOL_REQUIRE = re.compile(r"\brequire\s*\((?P<expr>.*?)(?:,\s*(?P<msg>\"[^\"]*\"|'[^']*'))?\)\s*;", re.DOTALL)
+_SOL_REVERT = re.compile(r"\brevert\s*(?:\(\s*(?P<msg>\"[^\"]*\"|'[^']*')?[^)]*\))?\s*;")
+_SOL_ASSERT = re.compile(r"\bassert\s*\((?P<expr>.*?)\)\s*;", re.DOTALL)
 _COMPARE = re.compile(r"(<=|>=|==|!=|<|>)")
 
 # --- Rust / Anchor ------------------------------------------------------
 
 _RS_FN = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
-_RS_REQUIRE = re.compile(r"\brequire!?\s*\((?P<expr>.*?)\)\s*;", re.S)
-_RS_ASSERT = re.compile(r"\bassert(?:_eq|_ne)?!?\s*\((?P<expr>.*?)\)\s*;", re.S)
-_RS_CONSTRAINT = re.compile(r"#\[\s*account\s*\((.*?)\)\s*\]", re.S)
+_RS_STRUCT = re.compile(r"\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)")
+_RS_REQUIRE = re.compile(r"\brequire!?\s*\((?P<expr>.*?)\)\s*;", re.DOTALL)
+_RS_ASSERT = re.compile(r"\bassert(?:_eq|_ne)?!?[ \t]*\((?P<expr>.*?)\)\s*;", re.DOTALL)
+_RS_CONSTRAINT = re.compile(r"#\[\s*account\s*\((.*?)\)\s*\]", re.DOTALL)
 _RS_CONSTRAINT_ATTR = re.compile(r"\b(constraint|has_one|owner|signer|mut|init|close)\b\s*=?\s*([^,\]]*)?")
 
 # --- Classification -----------------------------------------------------
@@ -127,15 +190,16 @@ _IDENTITY = re.compile(
     r"\b(msg\.sender|_msgSender|tx\.origin|hasRole|only[A-Z][A-Za-z0-9_]*"
     r"|owner|admin|authority|governance|keeper|operator|manager|signer"
     r"|caller|guardian|controller|role)\b",
-    re.I,
+    re.IGNORECASE,
 )
 
 # Tokens that mark a value rather than an identity, so a comparison involving
 # them is a numeric bound even if the other side mentions msg.sender.
 _VALUE = re.compile(
-    r"\b(amount|balance|balances|value|total|supply|price|fee|shares|assets"
-    r"|limit|cap|max|min|threshold|nonce|deadline|timestamp|block\.number)\b",
-    re.I,
+    r"\b(amount|balance|balances|value|total|supply|price|fee|fees|shares|assets"
+    r"|limit|cap|max|min|threshold|nonce|deadline|timestamp|block\.number"
+    r"|length|count|size|index|id)\b",
+    re.IGNORECASE,
 )
 
 
@@ -147,6 +211,13 @@ def _current_function(text: str, index: int, pattern: re.Pattern[str]) -> str:
     """The name of the nearest enclosing function declared before index."""
     name = ""
     for m in pattern.finditer(text, 0, index):
+        name = m.group(1)
+    return name
+
+
+def _current_contract(text: str, index: int) -> str:
+    name = ""
+    for m in _SOL_CONTRACT.finditer(text, 0, index):
         name = m.group(1)
     return name
 
@@ -193,6 +264,9 @@ def extract_solidity(text: str, file: str) -> list[Invariant]:
                 line=_line_of(text, m.start()),
                 function=_current_function(text, m.start(), _SOL_FUNC),
                 message=msg,
+                contract=_current_contract(text, m.start()),
+                source="regex",
+                raw=_clean(m.group(0)),
             )
         )
 
@@ -204,6 +278,9 @@ def extract_solidity(text: str, file: str) -> list[Invariant]:
                 file=file,
                 line=_line_of(text, m.start()),
                 function=_current_function(text, m.start(), _SOL_FUNC),
+                contract=_current_contract(text, m.start()),
+                source="regex",
+                raw=_clean(m.group(0)),
             )
         )
 
@@ -217,6 +294,9 @@ def extract_solidity(text: str, file: str) -> list[Invariant]:
                 line=_line_of(text, m.start()),
                 function=_current_function(text, m.start(), _SOL_FUNC),
                 message=msg,
+                contract=_current_contract(text, m.start()),
+                source="regex",
+                raw=_clean(m.group(0)),
             )
         )
 
@@ -235,6 +315,9 @@ def extract_rust(text: str, file: str) -> list[Invariant]:
                 file=file,
                 line=_line_of(text, m.start()),
                 function=_current_function(text, m.start(), _RS_FN),
+                contract=_current_function(text, m.start(), _RS_STRUCT),
+                source="regex",
+                raw=_clean(m.group(0)),
             )
         )
 
@@ -246,6 +329,9 @@ def extract_rust(text: str, file: str) -> list[Invariant]:
                 file=file,
                 line=_line_of(text, m.start()),
                 function=_current_function(text, m.start(), _RS_FN),
+                contract=_current_function(text, m.start(), _RS_STRUCT),
+                source="regex",
+                raw=_clean(m.group(0)),
             )
         )
 
@@ -261,6 +347,9 @@ def extract_rust(text: str, file: str) -> list[Invariant]:
                     file=file,
                     line=_line_of(text, m.start()),
                     function="",
+                    contract=_current_function(text, m.start(), _RS_STRUCT),
+                    source="regex",
+                    raw=_clean(attr.group(0)),
                 )
             )
 
@@ -269,22 +358,16 @@ def extract_rust(text: str, file: str) -> list[Invariant]:
 
 def extract_from_file(path: Path, root: Path | None = None) -> list[Invariant]:
     """Extract invariants from one file, labelling it relative to root."""
-    label = path.relative_to(root).as_posix() if root else path.name
-    text = path.read_text(encoding="utf-8", errors="replace")
-    lang = detect_language(path)
-    if lang is Language.SOLIDITY:
-        return extract_solidity(text, label)
-    if lang is Language.RUST:
-        return extract_rust(text, label)
-    return []
+    from .parser import parse_file
+
+    return parse_file(path, root).invariants
 
 
 def extract_from_scope(scope: Scope) -> list[Invariant]:
     """Extract invariants from every in-scope file."""
-    out: list[Invariant] = []
-    for p in scope.files():
-        out.extend(extract_from_file(p, scope.root))
-    return out
+    from .project import build_project
+
+    return build_project(scope).invariants
 
 
 def summarise(invariants: Sequence[Invariant]) -> dict[str, int]:
