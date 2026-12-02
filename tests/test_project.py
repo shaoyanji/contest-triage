@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import requires_tree_sitter
+from _marks import requires_tree_sitter
 
 from contest_triage.invariants import Scope
 from contest_triage.project import build_project, resolve_modifier_invariants

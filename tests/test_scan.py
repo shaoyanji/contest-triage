@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from conftest import requires_tree_sitter
+from _marks import requires_tree_sitter
 
 import json
 

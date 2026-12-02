@@ -7,7 +7,7 @@ test. They are kept separate so the reason they exist is obvious.
 
 from __future__ import annotations
 
-from conftest import requires_tree_sitter
+from _marks import requires_tree_sitter
 
 from contest_triage.comments import extract_comment_invariants
 from contest_triage.invariants import InvariantKind, Language, Scope
