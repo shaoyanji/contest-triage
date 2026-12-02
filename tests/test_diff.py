@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from conftest import requires_tree_sitter
+
 from contest_triage.diff import ChangeKind, diff_projects
 from contest_triage.invariants import Scope
 from contest_triage.project import build_project
@@ -61,6 +63,7 @@ def project(tmp_path, files):
     return build_project(Scope(root=tmp_path))
 
 
+@requires_tree_sitter
 class TestGuardShrinkage:
     def test_detects_a_removed_guard(self, tmp_path):
         base = project(tmp_path / "a", {"src/Ownable.sol": BASE, "src/Vault.sol": V1})
@@ -95,6 +98,7 @@ class TestGuardShrinkage:
         assert report.by_kind(ChangeKind.GUARD_SHRANK) == []
 
 
+@requires_tree_sitter
 class TestGuardGrowth:
     def test_detects_a_new_guard(self, tmp_path):
         base = project(tmp_path / "a", {"src/Vault.sol": "contract A { function f() external {} }"})
@@ -109,6 +113,7 @@ class TestGuardGrowth:
         assert all(c.severity == "info" for c in report.by_kind(ChangeKind.GUARD_GREW))
 
 
+@requires_tree_sitter
 class TestUnguardedExternal:
     def test_flags_a_function_that_lost_every_guard(self, tmp_path):
         base = project(tmp_path / "a", {"src/Ownable.sol": BASE, "src/Vault.sol": V1})
@@ -123,6 +128,7 @@ class TestUnguardedExternal:
         assert report.by_kind(ChangeKind.UNGUARDED_EXTERNAL) == []
 
 
+@requires_tree_sitter
 class TestLayoutDrift:
     def test_detects_a_moved_slot(self, tmp_path):
         base = project(tmp_path / "a", {"src/Vault.sol": V1})
@@ -166,6 +172,7 @@ class TestInvariantRemoval:
             assert change.subject.split("|")[0] not in shrunk_subjects
 
 
+@requires_tree_sitter
 class TestFunctionAddRemove:
     def test_detects_a_removed_function(self, tmp_path):
         base = project(tmp_path / "a", {"src/A.sol": "contract A { function f() external {} }"})
@@ -180,6 +187,7 @@ class TestFunctionAddRemove:
         assert report.by_kind(ChangeKind.FUNCTION_ADDED)
 
 
+@requires_tree_sitter
 class TestReportRendering:
     def test_ranked_puts_high_severity_first(self, tmp_path):
         base = project(tmp_path / "a", {"src/Vault.sol": V1})

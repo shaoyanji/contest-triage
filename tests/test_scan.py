@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from conftest import requires_tree_sitter
+
 import json
 
 from contest_triage.invariants import Scope
@@ -68,6 +70,7 @@ class TestBasicScan:
         assert parsed["summary"]["invariants"] >= 1
 
 
+@requires_tree_sitter
 class TestOptions:
     def test_unguarded_off_skips_that_candidate(self, tmp_path):
         write(tmp_path, {"src/Vault.sol": VAULT})
@@ -131,6 +134,7 @@ class TestLLMIntegration:
         assert len(dry.report.candidates) == len(plain.report.candidates)
 
 
+@requires_tree_sitter
 class TestDiffIntegration:
     def test_base_scope_adds_regression_candidates(self, tmp_path):
         base = write(tmp_path / "base", {"src/Vault.sol": "contract A { function f() external { require(a>0); } }"})
@@ -147,6 +151,7 @@ class TestDiffIntegration:
         assert "diff" in parsed
 
 
+@requires_tree_sitter
 class TestBuildCandidates:
     def test_skips_unguarded_when_asked(self, tmp_path):
         write(tmp_path, {"src/Vault.sol": VAULT})

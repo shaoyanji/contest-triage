@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from conftest import requires_tree_sitter
+
 from contest_triage.invariants import Scope
 from contest_triage.project import build_project, resolve_modifier_invariants
 
@@ -50,6 +52,7 @@ def write(tmp_path, files: dict[str, str]):
     return tmp_path
 
 
+@requires_tree_sitter
 class TestProjectIndex:
     def test_indexes_all_files(self, tmp_path):
         write(tmp_path, {"src/Ownable.sol": BASE, "src/Vault.sol": VAULT})
@@ -75,6 +78,7 @@ class TestProjectIndex:
         assert "balances" in names
 
 
+@requires_tree_sitter
 class TestInheritance:
     def test_resolves_direct_base(self, tmp_path):
         write(tmp_path, {"src/Ownable.sol": BASE, "src/Vault.sol": VAULT})
@@ -101,6 +105,7 @@ contract B is A {}
         assert set(project.ancestors("A")) == {"B"}
 
 
+@requires_tree_sitter
 class TestModifierResolution:
     def test_finds_modifier_definition(self, tmp_path):
         write(tmp_path, {"src/Ownable.sol": BASE, "src/Vault.sol": VAULT})
@@ -151,6 +156,7 @@ contract A {
         project.effective_guards(f)  # must terminate
 
 
+@requires_tree_sitter
 class TestUnguardedExternals:
     def test_finds_unguarded_external(self, tmp_path):
         write(tmp_path, {"src/Ownable.sol": BASE, "src/Vault.sol": VAULT})
@@ -171,6 +177,7 @@ class TestUnguardedExternals:
         assert project.unguarded_external_functions() == []
 
 
+@requires_tree_sitter
 class TestModifierInvariants:
     def test_emits_invariant_for_modifier_guard(self, tmp_path):
         write(tmp_path, {"src/Ownable.sol": BASE, "src/Vault.sol": VAULT})
