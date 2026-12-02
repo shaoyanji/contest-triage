@@ -52,3 +52,37 @@ jobs:
           mkdir -p /tmp/fx/src
           printf 'contract A { function f() external { require(a > 0); } }' > /tmp/fx/src/A.sol
           PYTHONPATH=src python -m contest_triage.cli scan --scope /tmp/fx > /dev/null
+
+  # The hosted product: API + worker against SQLite and an inline queue, using
+  # locally generated keys and signed fixtures for Clerk, GitHub and Stripe.
+  saas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install engine, api and worker
+        run: pip install -e ".[all]" -e ./apps/api -e ./apps/worker
+      - name: test
+        run: pytest -q apps/api/tests apps/worker/tests
+      - name: migrations apply cleanly
+        run: |
+          DATABASE_URL=sqlite:////tmp/ct.db alembic -c infra/alembic.ini upgrade head
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npx next typegen && npx tsc --noEmit
+      - run: npm run lint
+      - run: npm run build
