@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from conftest import requires_tree_sitter
+
 from contest_triage.invariants import InvariantKind, Language
 from contest_triage.parser import (
     backend_for,
@@ -63,6 +65,7 @@ class TestBackendReporting:
         assert isinstance(tree_sitter_available(), bool)
 
 
+@requires_tree_sitter
 class TestSolidityStructure:
     def test_records_contracts(self):
         parsed = parse_text(SOL, "Vault.sol", Language.SOLIDITY)
@@ -112,6 +115,7 @@ class TestSolidityStructure:
         assert len(set(cols)) == len(cols)
 
 
+@requires_tree_sitter
 class TestSolidityInvariants:
     def test_finds_require_assert_and_revert(self):
         parsed = parse_text(SOL, "Vault.sol", Language.SOLIDITY)
@@ -161,6 +165,7 @@ contract A {
         assert any("g(h(1)) > 0" in i.expression for i in parsed.invariants)
 
 
+@requires_tree_sitter
 class TestRustStructure:
     def test_records_structs(self):
         parsed = parse_text(RUST, "lib.rs", Language.RUST)
@@ -181,6 +186,7 @@ class TestRustStructure:
         assert all(c.contract == "Migrate" for c in constraints)
 
 
+@requires_tree_sitter
 class TestRustInvariants:
     def test_finds_require_macro(self):
         parsed = parse_text(RUST, "lib.rs", Language.RUST)

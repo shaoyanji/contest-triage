@@ -7,6 +7,8 @@ test. They are kept separate so the reason they exist is obvious.
 
 from __future__ import annotations
 
+from conftest import requires_tree_sitter
+
 from contest_triage.comments import extract_comment_invariants
 from contest_triage.invariants import InvariantKind, Language, Scope
 from contest_triage.parser import _split_top_level, parse_text
@@ -51,6 +53,7 @@ class TestTopLevelNodeModulesExcluded:
         assert len(Scope(root=tmp_path).files()) == 1
 
 
+@requires_tree_sitter
 class TestAngleBracketSplitting:
     """``require!(amount <= total, Error::X)`` lost its error variant.
 
@@ -125,6 +128,7 @@ contract LendingPool {
         assert invs[0].qualified_function == "LendingPool.liquidate"
 
 
+@requires_tree_sitter
 class TestModifierChainThroughBodyCalls:
     """``modifier both() { onlyOwner; _; }`` did not pull in ``onlyOwner``.
 
@@ -162,6 +166,7 @@ contract Child is Base {
         assert "_" not in both.body_modifiers
 
 
+@requires_tree_sitter
 class TestAncestorsExcludesSelf:
     """A cyclic inheritance graph put the contract in its own ancestor list."""
 
