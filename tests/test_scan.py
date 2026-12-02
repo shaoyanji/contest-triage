@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from conftest import requires_tree_sitter
-
 import json
+
+from conftest import requires_tree_sitter
 
 from contest_triage.invariants import Scope
 from contest_triage.known import KnownIssue, Submission
@@ -168,3 +168,55 @@ class TestBuildCandidates:
         project = build_project(Scope(root=tmp_path))
         cands = build_candidates(project, ScanOptions(unguarded=False))
         assert all(c.severity.value == "info" for c in cands)
+
+
+# --- Regression test for the review finding -------------------------------
+
+
+@requires_tree_sitter
+class TestRegressionCandidatesAreSuppressed:
+    """A regression already listed as a known issue must not stay actionable."""
+
+    BASE = """
+contract Vault {
+    address public owner;
+    function withdraw(uint256 amount) external {
+        require(msg.sender == owner, "no");
+    }
+}
+"""
+
+    HEAD = """
+contract Vault {
+    address public owner;
+    function withdraw(uint256 amount) external {
+    }
+}
+"""
+
+    def test_a_known_regression_is_marked_known(self, tmp_path):
+        base = tmp_path / "base"
+        head = tmp_path / "head"
+        write(base, {"src/Vault.sol": self.BASE})
+        write(head, {"src/Vault.sol": self.HEAD})
+
+        # The regression is at the withdraw declaration in the head file.
+        issues = [KnownIssue(text="withdraw lost its guard", location="src/Vault.sol:4")]
+        result = scan(Scope(root=head), ScanOptions(base_root=base, known_issues=issues))
+
+        regressions = [c for c in result.report.candidates if c.regression]
+        assert regressions, "expected a regression candidate"
+        assert any(c.status is Status.KNOWN for c in regressions), (
+            "a regression that is a known issue must be suppressed"
+        )
+
+    def test_a_regression_candidate_carries_its_location(self, tmp_path):
+        base = tmp_path / "base"
+        head = tmp_path / "head"
+        write(base, {"src/Vault.sol": self.BASE})
+        write(head, {"src/Vault.sol": self.HEAD})
+        result = scan(Scope(root=head), ScanOptions(base_root=base))
+
+        regressions = [c for c in result.report.candidates if c.regression]
+        assert regressions
+        assert all(c.invariant is not None and c.invariant.file for c in regressions)

@@ -198,3 +198,46 @@ class TestModifierInvariants:
         invs = resolve_modifier_invariants(project)
         owner_inv = next(i for i in invs if "msg.sender == owner" in i.expression)
         assert "onlyOwner" in owner_inv.message
+
+
+# --- Regression test for the review finding -------------------------------
+
+
+@requires_tree_sitter
+class TestModifierResolutionIsContractScoped:
+    """A no-op modifier must not be shadowed by another contract's real one."""
+
+    TWO_CONTRACTS = """
+contract Guarded {
+    address public owner;
+    modifier onlyOwner() { require(msg.sender == owner, "no"); _; }
+}
+
+contract Open {
+    modifier onlyOwner() { _; }
+    function sweep() external onlyOwner {
+        payable(msg.sender).transfer(address(this).balance);
+    }
+}
+"""
+
+    def test_a_noop_modifier_does_not_count_as_a_guard(self, tmp_path):
+        write(tmp_path, {"src/C.sol": self.TWO_CONTRACTS})
+        p = build_project(Scope(root=tmp_path))
+        sweep = next(f for f in p.functions if f.name == "sweep")
+        assert p.effective_guards(sweep) == []
+        unguarded = {f.name for f in p.unguarded_external_functions()}
+        assert "sweep" in unguarded
+
+    def test_the_real_modifier_still_guards_its_own_contract(self, tmp_path):
+        src = """
+contract Guarded {
+    address public owner;
+    modifier onlyOwner() { require(msg.sender == owner, "no"); _; }
+    function sweep() external onlyOwner { }
+}
+"""
+        write(tmp_path, {"src/C.sol": src})
+        p = build_project(Scope(root=tmp_path))
+        sweep = next(f for f in p.functions if f.name == "sweep")
+        assert p.effective_guards(sweep)

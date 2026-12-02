@@ -97,11 +97,26 @@ class Project:
         return out
 
     def modifier_defs(self) -> dict[str, FunctionInfo]:
-        """Modifier name -> definition. First definition wins."""
+        """Modifier name -> definition, keyed by contract where possible.
+
+        Two unrelated contracts may each define an ``onlyOwner``, and they need
+        not do the same thing: one may be a real guard, the other a no-op. A
+        single flat map keyed on the bare name keeps whichever definition was
+        seen first and would then treat a function using the *other* contract's
+        no-op modifier as guarded, hiding an unguarded entry point.
+
+        Keys are ``Contract.name`` and, for the flat fallback, the bare ``name``.
+        Callers that know the contract should prefer the qualified key.
+        """
         out: dict[str, FunctionInfo] = {}
         for fn in self.functions:
-            if fn.kind == "modifier" and fn.name not in out:
-                out[fn.name] = fn
+            if fn.kind != "modifier":
+                continue
+            qualified = f"{fn.contract}.{fn.name}" if fn.contract else fn.name
+            out.setdefault(qualified, fn)
+            # Bare-name fallback, first definition wins, for callers that do not
+            # know which contract a modifier came from.
+            out.setdefault(fn.name, fn)
         return out
 
     def functions_by_contract(self) -> dict[str, list[FunctionInfo]]:
@@ -140,19 +155,37 @@ class Project:
         defs = self.modifier_defs()
         out: list[FunctionInfo] = []
         seen: set[str] = set()
-        queue = [m.split("(")[0].strip() for m in fn.modifiers]
+
+        def lookup(name: str, contract: str) -> FunctionInfo | None:
+            """Resolve a modifier in the contract that uses it, then its bases.
+
+            Falling back to the flat map keeps the tool working when a modifier
+            genuinely comes from outside the project (an imported dependency).
+            """
+            for scope in [contract, *self.ancestors(contract)]:
+                if not scope:
+                    continue
+                mod = defs.get(f"{scope}.{name}")
+                if mod is not None:
+                    return mod
+            return defs.get(name)
+
+        queue: list[tuple[str, str]] = [
+            (m.split("(")[0].strip(), fn.contract) for m in fn.modifiers
+        ]
         while queue:
-            name = queue.pop(0)
-            if name in seen:
+            name, scope = queue.pop(0)
+            key = f"{scope}.{name}"
+            if key in seen:
                 continue
-            seen.add(name)
-            mod = defs.get(name)
+            seen.add(key)
+            mod = lookup(name, scope)
             if mod is None:
                 continue
             out.append(mod)
-            queue.extend(m.split("(")[0].strip() for m in mod.modifiers)
+            queue.extend((m.split("(")[0].strip(), mod.contract) for m in mod.modifiers)
             # Bare modifier calls inside the modifier body.
-            queue.extend(mod.body_modifiers)
+            queue.extend((m, mod.contract) for m in mod.body_modifiers)
         return out
 
     def effective_guards(self, fn: FunctionInfo) -> list[tuple[str, str, str]]:

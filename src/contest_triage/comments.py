@@ -72,19 +72,38 @@ def _enclosing_function(text: str, index: int) -> str:
 
 
 def _enclosing_contract(text: str, index: int) -> str:
-    """The contract a comment sits in.
+    """The contract a comment actually sits inside.
 
     Only ``contract``/``library``/``interface`` count. A ``struct`` declared
     inside a contract is a type, not the enclosing scope, and treating it as one
     attributes a comment to ``Position.liquidate`` instead of
     ``LendingPool.liquidate``.
+
+    Picking the last declaration *before* the comment is not enough: in a file
+    with several top-level contracts, an invariant comment above the second
+    contract's declaration would be attributed to the first one. So the brace
+    depth is tracked from the start of the file, and a declaration only counts
+    if its body is still open at the comment's position.
     """
-    name = ""
+    depth = 0
+    current = ""
+    # Walk declarations and braces together, in source order.
     for m in re.finditer(
-        r"\b(?:contract|library|interface)\s+([A-Za-z_][A-Za-z0-9_]*)", text[:index]
+        r"\b(?:contract|library|interface)\s+([A-Za-z_][A-Za-z0-9_]*)|[{}]", text[:index]
     ):
-        name = m.group(1)
-    return name
+        token = m.group(0)
+        if token == "{":
+            depth += 1
+        elif token == "}":
+            depth = max(0, depth - 1)
+            if depth == 0:
+                # The enclosing contract's body closed; nothing encloses us now.
+                current = ""
+        else:
+            # A declaration at depth 0 opens a new top-level scope.
+            if depth == 0:
+                current = m.group(1)
+    return current
 
 
 def _norm(expr: str) -> str:

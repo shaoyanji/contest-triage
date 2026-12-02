@@ -222,3 +222,110 @@ class TestReportRendering:
         head = project(tmp_path / "b", {"src/Vault.sol": V2})
         parsed = json.loads(json.dumps(diff_projects(base, head).to_dict()))
         assert parsed["summary"]["total"] >= 1
+
+
+# --- Regression tests for the review findings -----------------------------
+
+
+@requires_tree_sitter
+class TestOverloadedFunctions:
+    """Overloads must not collapse onto one diff key."""
+
+    # Both overloads are guarded in base. In head the *first* overload loses its
+    # guard while the second stays guarded. A key that collapses the overloads
+    # keeps only the last one, so it would compare guarded-to-guarded and report
+    # nothing.
+    OVERLOADED = """
+contract Vault {
+    address public owner;
+    function withdraw(uint256 amount) external {
+        require(msg.sender == owner, "no");
+    }
+    function withdraw(uint256 amount, address to) external {
+        require(msg.sender == owner, "no");
+    }
+}
+"""
+
+    HEAD_LOST_ONE = """
+contract Vault {
+    address public owner;
+    function withdraw(uint256 amount) external {
+    }
+    function withdraw(uint256 amount, address to) external {
+        require(msg.sender == owner, "no");
+    }
+}
+"""
+
+    def test_a_guard_lost_on_one_overload_is_reported(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": self.OVERLOADED})
+        head = project(tmp_path / "b", {"src/Vault.sol": self.HEAD_LOST_ONE})
+        report = diff_projects(base, head)
+        shrunk = report.by_kind(ChangeKind.GUARD_SHRANK)
+        assert len(shrunk) == 1
+        assert shrunk[0].subject == "Vault.withdraw"
+
+
+@requires_tree_sitter
+class TestLayoutDriftIsPerContract:
+    """Adding a variable to one contract must not shift another's slots."""
+
+    TWO_CONTRACTS = """
+contract A {
+    uint256 public a1;
+    uint256 public a2;
+}
+contract B {
+    uint256 public b1;
+    uint256 public b2;
+}
+"""
+
+    A_GREW = """
+contract A {
+    uint256 public a0;
+    uint256 public a1;
+    uint256 public a2;
+}
+contract B {
+    uint256 public b1;
+    uint256 public b2;
+}
+"""
+
+    def test_unrelated_contract_reports_no_drift(self, tmp_path):
+        base = project(tmp_path / "a", {"src/C.sol": self.TWO_CONTRACTS})
+        head = project(tmp_path / "b", {"src/C.sol": self.A_GREW})
+        report = diff_projects(base, head)
+        drifted = {c.subject for c in report.by_kind(ChangeKind.LAYOUT_DRIFT)}
+        assert not any(s.startswith("B.") for s in drifted), drifted
+        assert any(s.startswith("A.") for s in drifted), drifted
+
+
+@requires_tree_sitter
+class TestLayoutTypeChange:
+    """A type change at an unchanged index is still layout drift."""
+
+    BEFORE = """
+contract Vault {
+    uint256 public total;
+    address public owner;
+}
+"""
+
+    AFTER = """
+contract Vault {
+    uint128 public total;
+    address public owner;
+}
+"""
+
+    def test_type_change_is_reported(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": self.BEFORE})
+        head = project(tmp_path / "b", {"src/Vault.sol": self.AFTER})
+        report = diff_projects(base, head)
+        drifted = report.by_kind(ChangeKind.LAYOUT_DRIFT)
+        assert any(c.subject == "Vault.total" for c in drifted)
+        total = next(c for c in drifted if c.subject == "Vault.total")
+        assert "uint256" in total.before and "uint128" in total.after

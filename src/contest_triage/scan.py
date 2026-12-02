@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .diff import DiffReport, diff_projects
-from .invariants import Scope
+from .invariants import Invariant, InvariantKind, Scope
 from .known import (
     KnownIssue,
     Submission,
@@ -147,10 +147,25 @@ def scan(scope: Scope, options: ScanOptions | None = None) -> ScanResult:
             base_name=str(options.base_root),
             head_name=str(scope.root),
         )
+        regression_candidates: list[Candidate] = []
         for change in diff_report.actionable():
-            candidates.append(
+            regression_candidates.append(
                 Candidate(
                     title=f"{change.kind.value}: {change.subject}",
+                    # Carry the location so a known-issue or submission match can
+                    # key on the exact spot, not just the wording.
+                    invariant=Invariant(
+                        expression=change.subject,
+                        kind=InvariantKind.REQUIRE,
+                        file=change.file,
+                        line=change.line,
+                        function=change.subject,
+                        # The subject is "Contract.member"; the contract half is
+                        # what a known-issue match keys on.
+                        contract=change.subject.split(".", 1)[0] if "." in change.subject else "",
+                    )
+                    if change.file
+                    else None,
                     severity=Severity.HIGH if change.severity == "high" else Severity.MEDIUM,
                     status=Status.NEW,
                     confidence=0.6,
@@ -158,6 +173,14 @@ def scan(scope: Scope, options: ScanOptions | None = None) -> ScanResult:
                     notes=change.detail,
                 )
             )
+
+        # Regression candidates are appended after the earlier suppression pass,
+        # so a regression that is already a known issue would stay actionable.
+        # Suppress them too, and record what was dropped.
+        if options.known_issues or options.submissions:
+            extra = suppress(regression_candidates, options.known_issues, options.submissions)
+            suppressions.extend(extra)
+        candidates.extend(regression_candidates)
 
     report = TriageReport(
         scope_name=str(scope.root),

@@ -153,6 +153,19 @@ def _guard_set(project: Project, fn: FunctionInfo) -> set[str]:
 
 
 def _key(fn: FunctionInfo) -> str:
+    """Identity of a function for matching base to head.
+
+    The parameter list is part of the identity: a contract may overload a name,
+    and collapsing the overloads onto one key would keep only the last one, so a
+    guard lost on a shadowed overload would go unreported.
+    """
+    if fn.params:
+        return f"{fn.qualified}({','.join(fn.params)})"
+    return fn.qualified
+
+
+def _display(fn: FunctionInfo) -> str:
+    """The name a report should show: qualified, without the parameter list."""
     return fn.qualified
 
 
@@ -183,7 +196,7 @@ def diff_projects(
             report.changes.append(
                 Change(
                     kind=ChangeKind.FUNCTION_REMOVED,
-                    subject=key,
+                    subject=_display(bfn),
                     detail="function no longer exists in head",
                     before=f"{len(_guard_set(base, bfn))} guards",
                     file=bfn.file,
@@ -199,11 +212,11 @@ def diff_projects(
 
         if lost:
             for expr in lost:
-                covered.add((key, expr))
+                covered.add((_display(hfn), expr))
             report.changes.append(
                 Change(
                     kind=ChangeKind.GUARD_SHRANK,
-                    subject=key,
+                    subject=_display(hfn),
                     detail=f"lost {len(lost)} guard(s): " + "; ".join(sorted(lost)),
                     before="; ".join(sorted(before)) or "none",
                     after="; ".join(sorted(after)) or "none",
@@ -215,7 +228,7 @@ def diff_projects(
             report.changes.append(
                 Change(
                     kind=ChangeKind.GUARD_GREW,
-                    subject=key,
+                    subject=_display(hfn),
                     detail=f"gained {len(gained)} guard(s): " + "; ".join(sorted(gained)),
                     before="; ".join(sorted(before)) or "none",
                     after="; ".join(sorted(after)) or "none",
@@ -230,7 +243,7 @@ def diff_projects(
             report.changes.append(
                 Change(
                     kind=ChangeKind.UNGUARDED_EXTERNAL,
-                    subject=key,
+                    subject=_display(hfn),
                     detail=f"external function went from {len(before)} guard(s) to none",
                     before="; ".join(sorted(before)),
                     after="none",
@@ -244,7 +257,7 @@ def diff_projects(
             report.changes.append(
                 Change(
                     kind=ChangeKind.FUNCTION_ADDED,
-                    subject=key,
+                    subject=_display(hfn),
                     detail=f"new {hfn.visibility or 'internal'} function",
                     after=f"{len(_guard_set(head, hfn))} guards",
                     file=hfn.file,
@@ -291,29 +304,59 @@ def diff_projects(
         )
 
     # --- Storage layout drift -------------------------------------------
-    base_vars = [_var_key(v) for v in base.state_vars]
-    head_vars = [_var_key(v) for v in head.state_vars]
-    for name in base_vars:
-        if name not in head_vars:
-            continue
-        b_idx = base_vars.index(name)
-        h_idx = head_vars.index(name)
-        if b_idx != h_idx:
-            bv = next(v for v in base.state_vars if _var_key(v) == name)
-            hv = next(v for v in head.state_vars if _var_key(v) == name)
-            report.changes.append(
-                Change(
-                    kind=ChangeKind.LAYOUT_DRIFT,
-                    subject=name,
-                    detail=f"storage slot moved from index {b_idx} to {h_idx}",
-                    before=f"slot {b_idx} ({bv.type_name})",
-                    after=f"slot {h_idx} ({hv.type_name})",
-                    file=hv.file,
-                    line=hv.line,
+    #
+    # Indices are per contract, not per project. Flattening every contract's
+    # variables into one list would make a variable added to contract A shift
+    # the indices of every variable in contract B, reporting high-severity drift
+    # for contracts whose layout never changed.
+    base_by_contract = _vars_by_contract(base.state_vars)
+    head_by_contract = _vars_by_contract(head.state_vars)
+
+    for contract, base_vars in base_by_contract.items():
+        head_vars = head_by_contract.get(contract, [])
+        head_index = {v.name: i for i, v in enumerate(head_vars)}
+        for b_idx, bv in enumerate(base_vars):
+            h_idx = head_index.get(bv.name)
+            if h_idx is None:
+                continue
+            hv = head_vars[h_idx]
+            if b_idx != h_idx:
+                report.changes.append(
+                    Change(
+                        kind=ChangeKind.LAYOUT_DRIFT,
+                        subject=f"{contract}.{bv.name}" if contract else bv.name,
+                        detail=f"storage slot moved from index {b_idx} to {h_idx}",
+                        before=f"slot {b_idx} ({bv.type_name})",
+                        after=f"slot {h_idx} ({hv.type_name})",
+                        file=hv.file,
+                        line=hv.line,
+                    )
                 )
-            )
+            elif bv.type_name != hv.type_name:
+                # Same slot, different type. For an upgradeable contract this is
+                # as dangerous as a move: the stored bytes are reinterpreted, and
+                # packing can silently corrupt neighbouring variables.
+                report.changes.append(
+                    Change(
+                        kind=ChangeKind.LAYOUT_DRIFT,
+                        subject=f"{contract}.{bv.name}" if contract else bv.name,
+                        detail=f"storage slot {b_idx} changed type",
+                        before=f"slot {b_idx} ({bv.type_name})",
+                        after=f"slot {h_idx} ({hv.type_name})",
+                        file=hv.file,
+                        line=hv.line,
+                    )
+                )
 
     return report
+
+
+def _vars_by_contract(vars_: list[StateVar]) -> dict[str, list[StateVar]]:
+    """Group state variables by contract, preserving declaration order."""
+    out: dict[str, list[StateVar]] = {}
+    for v in vars_:
+        out.setdefault(v.contract, []).append(v)
+    return out
 
 
 def render_markdown(report: DiffReport) -> str:

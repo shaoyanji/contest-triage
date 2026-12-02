@@ -4,12 +4,20 @@ from __future__ import annotations
 
 from conftest import requires_tree_sitter
 
-from contest_triage.invariants import InvariantKind, Language
+from contest_triage.invariants import InvariantKind, Language, Scope
 from contest_triage.parser import (
     backend_for,
     parse_text,
     tree_sitter_available,
 )
+from contest_triage.project import build_project
+
+
+def write(tmp_path, files: dict[str, str]) -> None:
+    for name, content in files.items():
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content)
 
 SOL = """
 // SPDX-License-Identifier: MIT
@@ -238,3 +246,70 @@ class TestFallback:
         a = parse_text(SOL, "Vault.sol", Language.SOLIDITY)
         b = parse_text(SOL, "Vault.sol", Language.SOLIDITY)
         assert [i.to_dict() for i in a.invariants] == [i.to_dict() for i in b.invariants]
+
+
+# --- Regression tests for the review findings -----------------------------
+
+
+@requires_tree_sitter
+class TestFallbackAndReceive:
+    """receive() and fallback() are externally callable entry points."""
+
+    SRC = """
+contract Vault {
+    address public owner;
+    receive() external payable {}
+    fallback() external payable {}
+}
+"""
+
+    def test_receive_is_recorded(self, tmp_path):
+        write(tmp_path, {"src/Vault.sol": self.SRC})
+        p = build_project(Scope(root=tmp_path))
+        names = {f.name for f in p.functions}
+        assert "receive" in names
+
+    def test_fallback_is_recorded(self, tmp_path):
+        write(tmp_path, {"src/Vault.sol": self.SRC})
+        p = build_project(Scope(root=tmp_path))
+        names = {f.name for f in p.functions}
+        assert "fallback" in names
+
+    def test_an_empty_payable_handler_is_an_unguarded_entry_point(self, tmp_path):
+        write(tmp_path, {"src/Vault.sol": self.SRC})
+        p = build_project(Scope(root=tmp_path))
+        unguarded = {f.name for f in p.unguarded_external_functions()}
+        assert "receive" in unguarded
+
+
+@requires_tree_sitter
+class TestDeclarationOnlyFunctions:
+    """Interface prototypes are declarations, not entry points."""
+
+    SRC = """
+interface IVault {
+    function sweep() external;
+}
+
+abstract contract Base {
+    function poke() external virtual;
+}
+
+contract Impl is IVault {
+    function sweep() external override { }
+}
+"""
+
+    def test_interface_prototypes_are_not_recorded(self, tmp_path):
+        write(tmp_path, {"src/I.sol": self.SRC})
+        p = build_project(Scope(root=tmp_path))
+        sweeps = [f for f in p.functions if f.name == "sweep"]
+        # Only the implementation should survive.
+        assert len(sweeps) == 1
+        assert sweeps[0].contract == "Impl"
+
+    def test_abstract_prototypes_are_not_unguarded_candidates(self, tmp_path):
+        write(tmp_path, {"src/I.sol": self.SRC})
+        p = build_project(Scope(root=tmp_path))
+        unguarded = {f.name for f in p.unguarded_external_functions()}
+        assert "poke" not in unguarded

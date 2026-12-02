@@ -289,9 +289,18 @@ def _parse_solidity(text: str, file: str) -> ParsedFile:
                 )
             )
 
-        elif node.type == "function_definition":
+        elif node.type in ("function_definition", "fallback_receive_definition"):
+            # `receive()` and `fallback()` are their own grammar node. They are
+            # externally callable and are a classic place to find an empty
+            # payable handler or a removed guard, so they must be recorded like
+            # any other function.
             name_node = node.child_by_field_name("name")
-            fname = _text(name_node, src) if name_node is not None else ""
+            if name_node is not None:
+                fname = _text(name_node, src)
+            elif node.type == "fallback_receive_definition":
+                fname = _fallback_receive_name(node, src)
+            else:
+                fname = ""
             mods: list[str] = []
             vis = ""
             params: list[str] = []
@@ -302,6 +311,14 @@ def _parse_solidity(text: str, file: str) -> ParsedFile:
                     vis = _clean(_text(child, src))
                 elif child.type == "parameter":
                     params.append(_clean(_text(child, src)))
+
+            # A prototype in an interface or abstract contract has no body. It
+            # is a declaration, not an entry point, so it must not be reported
+            # as an unguarded external function.
+            if _is_declaration_only(node, src):
+                func = fname
+                continue
+
             parsed.functions.append(
                 FunctionInfo(
                     name=fname,
@@ -309,7 +326,8 @@ def _parse_solidity(text: str, file: str) -> ParsedFile:
                     file=file,
                     line=node.start_point[0] + 1,
                     kind="function",
-                    visibility=vis,
+                    # receive() and fallback() are implicitly external.
+                    visibility=vis or ("external" if node.type == "fallback_receive_definition" else ""),
                     modifiers=tuple(mods),
                     params=tuple(params),
                     body_guards=tuple(_solidity_guards(node, src)),
@@ -669,3 +687,21 @@ def parse_file(path: Path, root: Path | None = None) -> ParsedFile:
     label = path.relative_to(root).as_posix() if root else path.name
     text = path.read_text(encoding="utf-8", errors="replace")
     return parse_text(text, label, detect_language(path))
+
+def _fallback_receive_name(node: object, src: bytes) -> str:
+    """``receive`` or ``fallback`` for a fallback_receive_definition node."""
+    text = _clean(_text(node, src))
+    return "receive" if text.startswith("receive") else "fallback"
+
+
+def _is_declaration_only(node: object, src: bytes) -> bool:
+    """True when a function node is a prototype with no body.
+
+    Interfaces and abstract contracts declare functions ending in a semicolon
+    instead of a block. Those have no implementation, so counting them as
+    unguarded entry points is noise.
+    """
+    body = node.child_by_field_name("body")
+    if body is not None:
+        return False
+    return _clean(_text(node, src)).rstrip().endswith(";")

@@ -136,3 +136,56 @@ class TestMerge:
 
     def test_empty_inputs(self):
         assert merge_comment_invariants([], []) == []
+
+
+# --- Regression test for the review finding -------------------------------
+
+
+class TestInvariantCommentScoping:
+    """A comment must belong to the contract whose body encloses it."""
+
+    # The comment sits *above* the second contract's declaration, which is the
+    # case the old "last declaration before the comment" search got wrong: it
+    # saw only `First` and attributed the claim to it.
+    TWO_CONTRACTS = """
+contract First {
+    function a() external {}
+}
+
+/// @invariant totalAssets() >= totalSupply()
+contract Second {
+    function report() external {}
+}
+"""
+
+    def test_comment_above_the_second_contract_is_not_attributed_to_the_first(self):
+        invs = extract_comment_invariants(self.TWO_CONTRACTS, "src/C.sol")
+        assert invs, "expected the tagged comment to be extracted"
+        assert invs[0].contract != "First"
+
+    def test_a_comment_after_a_contract_closes_has_no_contract(self):
+        src = """
+contract First {
+    function a() external {}
+}
+
+/// @invariant orphaned claim
+function freeFunction() {}
+"""
+        invs = extract_comment_invariants(src, "src/C.sol")
+        assert invs
+        assert invs[0].contract == ""
+
+    def test_a_comment_inside_the_first_contract_stays_there(self):
+        src = """
+contract First {
+    /// @invariant inside the first contract
+    function a() external {}
+}
+
+contract Second {
+    function b() external {}
+}
+"""
+        invs = extract_comment_invariants(src, "src/C.sol")
+        assert invs[0].contract == "First"

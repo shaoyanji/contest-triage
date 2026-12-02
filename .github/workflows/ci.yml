@@ -45,8 +45,12 @@ jobs:
           python-version: "3.12"
       - name: install without parsers
         run: pip install -e ".[dev]"
+      # Tests that genuinely need a grammar are marked requires_tree_sitter and
+      # skip here. Selecting them out explicitly makes the job's intent legible
+      # and means a new unmarked grammar-dependent test fails loudly instead of
+      # silently passing on a skip.
       - name: test on the regex path
-        run: pytest -q
+        run: pytest -q -m "not requires_tree_sitter"
       - name: scan still works
         run: |
           mkdir -p /tmp/fx/src
