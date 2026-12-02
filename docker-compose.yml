@@ -1,0 +1,3 @@
+# `docker compose up` from the repo root; the stack is defined in infra/.
+include:
+  - infra/docker-compose.yml
