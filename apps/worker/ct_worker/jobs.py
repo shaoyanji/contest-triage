@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ct_api import dal, errors, system
 from ct_api.billing import llm_limit_for
-from ct_api.db import get_sessionmaker
+from ct_api.db import get_engine, get_sessionmaker
 from ct_api.learning import engine_payload
 from ct_api.models import Scan, utcnow
 from ct_api.plans import get_plan
@@ -138,6 +138,9 @@ def persist(db, scan: Scan, result: dict) -> None:
 
 def run_scan(scan_id: str) -> str:
     settings = get_settings()
+    # RQ forks a work horse per job; connections pooled in the parent (the
+    # reaper uses them) must not be shared with the child.
+    get_engine().dispose(close=False)
     db = get_sessionmaker()()
     workdir: Path | None = None
     try:
