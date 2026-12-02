@@ -1,0 +1,74 @@
+# Local stack: postgres, redis, api, worker (and web once M3 lands).
+#   cp .env.example .env    # from the repo root
+#   docker compose -f infra/docker-compose.yml up --build
+name: contest-triage
+
+x-python: &python
+  build:
+    context: ..
+    dockerfile: infra/docker/python.Dockerfile
+  env_file:
+    - path: ../.env
+      required: false
+  environment: &python-env
+    DATABASE_URL: postgresql+psycopg://ct:ct@postgres:5432/ct
+    REDIS_URL: redis://redis:6379/0
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ct
+      POSTGRES_PASSWORD: ct
+      POSTGRES_DB: ct
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ct"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    <<: *python
+    command: ["alembic", "-c", "infra/alembic.ini", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *python
+    ports: ["8000:8000"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 5s
+      retries: 20
+
+  worker:
+    <<: *python
+    command: ["python", "-m", "ct_worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    tmpfs:
+      - /tmp/ct-scans:size=2g,mode=1777
+
+volumes:
+  pgdata:

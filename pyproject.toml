@@ -45,6 +45,6 @@ contest-triage = "contest_triage.cli:main"
 where = ["src"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["src"]
+testpaths = ["tests", "apps/api/tests", "apps/worker/tests"]
+pythonpath = ["src", "apps/api", "apps/worker"]
 addopts = "-q"
