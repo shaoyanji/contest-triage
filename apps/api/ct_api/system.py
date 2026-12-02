@@ -61,3 +61,38 @@ def stale_running_scans(db: Session, older_than) -> list[Scan]:
     return list(
         db.scalars(select(Scan).where(Scan.status == "running", Scan.started_at < older_than)).all()
     )
+
+
+class InstallationClaimed(Exception):
+    """The installation already belongs to a different org."""
+
+
+def upsert_installation(
+    db: Session, installation_id: int, *, account_login: str, account_type: str
+) -> GithubInstallation:
+    """Webhook-side: record an installation; never changes which org owns it."""
+    row = installation_by_github_id(db, installation_id)
+    if row is None:
+        row = GithubInstallation(installation_id=installation_id)
+        db.add(row)
+    row.account_login = account_login
+    row.account_type = account_type
+    row.deleted = False
+    db.flush()
+    return row
+
+
+def claim_installation(
+    db: Session, org_id: uuid.UUID, installation_id: int, *, account_login: str, account_type: str
+) -> GithubInstallation:
+    """Callback-side: bind an installation to ``org_id``.
+
+    Only called after the install-flow state and the installing user's access
+    have both been verified. An installation owned by another org is refused.
+    """
+    row = upsert_installation(db, installation_id, account_login=account_login, account_type=account_type)
+    if row.org_id is not None and row.org_id != org_id:
+        raise InstallationClaimed(installation_id)
+    row.org_id = org_id
+    db.flush()
+    return row

@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     github_app_slug: str = ""
     github_app_private_key: str = ""
     github_webhook_secret: str = ""
+    # OAuth credentials of the same App, used to prove the installing user can
+    # see the installation before an org may claim it.
+    github_app_client_id: str = ""
+    github_app_client_secret: str = ""
+    github_web_url: str = "https://github.com"
     github_api_url: str = "https://api.github.com"
 
     # Clerk (M2). The issuer is the Clerk Frontend API URL.

@@ -7,12 +7,14 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from contest_triage import __version__ as engine_version
 
-from .routes import orgs, scans, suppressions
+from .routes import github, orgs, scans, suppressions
 from .settings import get_settings
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    if settings.env == "production" and settings.app_secret in ("", "dev-insecure-change-me"):
+        raise RuntimeError("APP_SECRET must be set in production")
     app = FastAPI(
         title="contest-triage Cloud API",
         version="0.1.0",
@@ -33,6 +35,7 @@ def create_app() -> FastAPI:
     app.include_router(scans.router)
     app.include_router(suppressions.router)
     app.include_router(orgs.router)
+    app.include_router(github.router)
     return app
 
 
