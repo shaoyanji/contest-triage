@@ -1,0 +1,216 @@
+"""Tests for differential analysis."""
+
+from __future__ import annotations
+
+from contest_triage.diff import ChangeKind, diff_projects
+from contest_triage.invariants import Scope
+from contest_triage.project import build_project
+
+BASE = """
+abstract contract Ownable {
+    address public owner;
+    modifier onlyOwner() { require(msg.sender == owner, "no"); _; }
+}
+"""
+
+V1 = """
+import "./Ownable.sol";
+contract Vault is Ownable {
+    mapping(address => uint256) public balances;
+    uint256 public totalSupply;
+    uint256 public cap = 1000;
+
+    function withdraw(uint256 amount) external onlyOwner {
+        require(amount <= balances[msg.sender], "insufficient");
+    }
+
+    function deposit(uint256 amount) external {
+        require(totalSupply + amount <= cap, "cap");
+    }
+}
+"""
+
+V2 = """
+import "./Ownable.sol";
+contract Vault is Ownable {
+    uint256 public totalSupply;
+    mapping(address => uint256) public balances;
+    uint256 public cap = 1000;
+
+    function withdraw(uint256 amount) external onlyOwner {
+        balances[msg.sender] -= amount;
+    }
+
+    function deposit(uint256 amount) external {
+        totalSupply += amount;
+    }
+}
+"""
+
+
+def write(tmp_path, files: dict[str, str]):
+    for name, content in files.items():
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content)
+    return tmp_path
+
+
+def project(tmp_path, files):
+    write(tmp_path, files)
+    return build_project(Scope(root=tmp_path))
+
+
+class TestGuardShrinkage:
+    def test_detects_a_removed_guard(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Ownable.sol": BASE, "src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Ownable.sol": BASE, "src/Vault.sol": V2})
+        report = diff_projects(base, head)
+        shrunk = report.by_kind(ChangeKind.GUARD_SHRANK)
+        assert any(c.subject == "Vault.withdraw" for c in shrunk)
+
+    def test_names_the_lost_expression(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Ownable.sol": BASE, "src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Ownable.sol": BASE, "src/Vault.sol": V2})
+        report = diff_projects(base, head)
+        withdraw = next(c for c in report.by_kind(ChangeKind.GUARD_SHRANK) if c.subject == "Vault.withdraw")
+        assert "balances" in withdraw.detail
+
+    def test_shrinkage_is_high_severity(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Ownable.sol": BASE, "src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Ownable.sol": BASE, "src/Vault.sol": V2})
+        report = diff_projects(base, head)
+        assert all(c.severity == "high" for c in report.by_kind(ChangeKind.GUARD_SHRANK))
+
+    def test_identical_scopes_produce_no_guard_changes(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Ownable.sol": BASE, "src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Ownable.sol": BASE, "src/Vault.sol": V1})
+        report = diff_projects(base, head)
+        assert report.by_kind(ChangeKind.GUARD_SHRANK) == []
+
+    def test_whitespace_difference_is_not_a_change(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": "contract A { function f() external { require(a>=b); } }"})
+        head = project(tmp_path / "b", {"src/Vault.sol": "contract A { function f() external { require( a >= b ); } }"})
+        report = diff_projects(base, head)
+        assert report.by_kind(ChangeKind.GUARD_SHRANK) == []
+
+
+class TestGuardGrowth:
+    def test_detects_a_new_guard(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": "contract A { function f() external {} }"})
+        head = project(tmp_path / "b", {"src/Vault.sol": "contract A { function f() external { require(a > 0); } }"})
+        report = diff_projects(base, head)
+        assert report.by_kind(ChangeKind.GUARD_GREW)
+
+    def test_growth_is_informational(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": "contract A { function f() external {} }"})
+        head = project(tmp_path / "b", {"src/Vault.sol": "contract A { function f() external { require(a > 0); } }"})
+        report = diff_projects(base, head)
+        assert all(c.severity == "info" for c in report.by_kind(ChangeKind.GUARD_GREW))
+
+
+class TestUnguardedExternal:
+    def test_flags_a_function_that_lost_every_guard(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Ownable.sol": BASE, "src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Ownable.sol": BASE, "src/Vault.sol": V2})
+        report = diff_projects(base, head)
+        assert report.by_kind(ChangeKind.UNGUARDED_EXTERNAL)
+
+    def test_does_not_flag_a_function_that_kept_one(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": "contract A { function f() external { require(a>0); require(b>0); } }"})
+        head = project(tmp_path / "b", {"src/Vault.sol": "contract A { function f() external { require(a>0); } }"})
+        report = diff_projects(base, head)
+        assert report.by_kind(ChangeKind.UNGUARDED_EXTERNAL) == []
+
+
+class TestLayoutDrift:
+    def test_detects_a_moved_slot(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Vault.sol": V2})
+        report = diff_projects(base, head)
+        assert report.by_kind(ChangeKind.LAYOUT_DRIFT)
+
+    def test_reports_the_slot_numbers(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Vault.sol": V2})
+        report = diff_projects(base, head)
+        drift = report.by_kind(ChangeKind.LAYOUT_DRIFT)[0]
+        assert "slot" in drift.before
+        assert "slot" in drift.after
+
+    def test_layout_drift_is_high_severity(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Vault.sol": V2})
+        report = diff_projects(base, head)
+        assert all(c.severity == "high" for c in report.by_kind(ChangeKind.LAYOUT_DRIFT))
+
+
+class TestInvariantRemoval:
+    def test_detects_a_removed_comment_invariant(self, tmp_path):
+        base = project(tmp_path / "a", {"src/V.sol": "contract A {\n/// @invariant a >= b\nfunction f() external {}\n}"})
+        head = project(tmp_path / "b", {"src/V.sol": "contract A {\nfunction f() external {}\n}"})
+        report = diff_projects(base, head)
+        assert report.by_kind(ChangeKind.INVARIANT_REMOVED)
+
+    def test_does_not_double_report_a_guard_loss(self, tmp_path):
+        """A lost guard shows up once, not twice."""
+        base = project(tmp_path / "a", {"src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Vault.sol": V2})
+        report = diff_projects(base, head)
+        removed = report.by_kind(ChangeKind.INVARIANT_REMOVED)
+        shrunk = report.by_kind(ChangeKind.GUARD_SHRANK)
+        # Every removed invariant should be about something the guard pass
+        # did not already cover.
+        shrunk_subjects = {c.subject for c in shrunk}
+        for change in removed:
+            assert change.subject.split("|")[0] not in shrunk_subjects
+
+
+class TestFunctionAddRemove:
+    def test_detects_a_removed_function(self, tmp_path):
+        base = project(tmp_path / "a", {"src/A.sol": "contract A { function f() external {} }"})
+        head = project(tmp_path / "b", {"src/A.sol": "contract A {}"})
+        report = diff_projects(base, head)
+        assert report.by_kind(ChangeKind.FUNCTION_REMOVED)
+
+    def test_detects_an_added_function(self, tmp_path):
+        base = project(tmp_path / "a", {"src/A.sol": "contract A {}"})
+        head = project(tmp_path / "b", {"src/A.sol": "contract A { function f() external {} }"})
+        report = diff_projects(base, head)
+        assert report.by_kind(ChangeKind.FUNCTION_ADDED)
+
+
+class TestReportRendering:
+    def test_ranked_puts_high_severity_first(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Vault.sol": V2})
+        report = diff_projects(base, head)
+        severities = [c.severity for c in report.ranked()]
+        assert severities[0] == "high"
+
+    def test_actionable_excludes_informational(self, tmp_path):
+        base = project(tmp_path / "a", {"src/A.sol": "contract A {}"})
+        head = project(tmp_path / "b", {"src/A.sol": "contract A { function f() external {} }"})
+        report = diff_projects(base, head)
+        assert report.actionable() == []
+
+    def test_markdown_has_the_tables(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Vault.sol": V2})
+        md = diff_projects(base, head).to_markdown()
+        assert "## Actionable changes" in md
+        assert "| Sev | Kind |" in md
+
+    def test_summary_counts_by_kind(self, tmp_path):
+        base = project(tmp_path / "a", {"src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Vault.sol": V2})
+        summary = diff_projects(base, head).summary()
+        assert summary.get("guard_shrank", 0) >= 1
+
+    def test_to_dict_is_json_serialisable(self, tmp_path):
+        import json
+
+        base = project(tmp_path / "a", {"src/Vault.sol": V1})
+        head = project(tmp_path / "b", {"src/Vault.sol": V2})
+        parsed = json.loads(json.dumps(diff_projects(base, head).to_dict()))
+        assert parsed["summary"]["total"] >= 1
