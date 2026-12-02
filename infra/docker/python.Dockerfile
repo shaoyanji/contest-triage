@@ -1,5 +1,6 @@
 # One image for the API and the worker: both import the engine as a library.
-FROM python:3.12-slim
+ARG PYTHON_IMAGE=python:3.12-slim
+FROM ${PYTHON_IMAGE}
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \

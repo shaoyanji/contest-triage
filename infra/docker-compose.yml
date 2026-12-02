@@ -4,9 +4,14 @@
 name: contest-triage
 
 x-python: &python
+  image: contest-triage-python:dev
   build:
     context: ..
     dockerfile: infra/docker/python.Dockerfile
+    args:
+      # Override if Docker Hub rate-limits you, e.g.
+      # PYTHON_IMAGE=public.ecr.aws/docker/library/python:3.12-slim
+      PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
   env_file:
     - path: ../.env
       required: false
