@@ -205,7 +205,10 @@ def list_candidates(
     )
     if status is not None:
         q = q.where(CandidateRow.status == status)
-    return db.scalars(q.order_by(CandidateRow.score.desc(), CandidateRow.title)).all()
+    # Tie-break in Python (codepoint order) so ranks don't depend on the DB collation
+    # and the web client can reproduce them after a rescore.
+    rows = db.scalars(q).all()
+    return sorted(rows, key=lambda r: (-r.score, r.title, str(r.id)))
 
 
 def get_candidate(org_id: uuid.UUID, db: Session, candidate_id: uuid.UUID) -> CandidateRow | None:

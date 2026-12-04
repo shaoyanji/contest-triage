@@ -23,10 +23,12 @@ const statusChip: Record<CandidateStatus, string> = {
 
 type Filter = "actionable" | "all" | CandidateStatus;
 
-// Mirrors the API's list order (score desc, then title) so a rescore re-ranks without a reload.
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+// Mirrors the API's list order (score desc, title, id; codepoint order) so a rescore re-ranks without a reload.
 function rerank(rows: Candidate[]): Candidate[] {
   return [...rows]
-    .sort((a, b) => b.score - a.score || a.title.localeCompare(b.title))
+    .sort((a, b) => b.score - a.score || cmp(a.title, b.title) || cmp(a.id, b.id))
     .map((c, i) => ({ ...c, rank: i + 1 }));
 }
 
