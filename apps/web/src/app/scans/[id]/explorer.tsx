@@ -23,6 +23,13 @@ const statusChip: Record<CandidateStatus, string> = {
 
 type Filter = "actionable" | "all" | CandidateStatus;
 
+// Mirrors the API's list order (score desc, then title) so a rescore re-ranks without a reload.
+function rerank(rows: Candidate[]): Candidate[] {
+  return [...rows]
+    .sort((a, b) => b.score - a.score || a.title.localeCompare(b.title))
+    .map((c, i) => ({ ...c, rank: i + 1 }));
+}
+
 export function CandidateExplorer({ scanId, candidates }: { scanId: string; candidates: Candidate[] }) {
   const [rows, setRows] = useState(candidates);
   const [selectedId, setSelectedId] = useState<string | null>(candidates[0]?.id ?? null);
@@ -45,7 +52,8 @@ export function CandidateExplorer({ scanId, candidates }: { scanId: string; cand
     start(async () => {
       const r = await setCandidateStatus(scanId, c.id, status);
       if (r.error || !r.data) return setError(r.error ?? "update failed");
-      setRows((prev) => prev.map((x) => (x.id === c.id ? { ...x, status: r.data!.status } : x)));
+      const updated = r.data;
+      setRows((prev) => rerank(prev.map((x) => (x.id === c.id ? { ...x, ...updated, invariant: updated.invariant ?? x.invariant } : x))));
     });
   }
 
