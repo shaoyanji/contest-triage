@@ -1,4 +1,4 @@
-.PHONY: all test lint demo install clean
+.PHONY: all test lint demo install install-parse install-all clean
 
 all: test
 
@@ -13,6 +13,12 @@ demo:
 
 install:
 	pip install -e .
+
+install-parse:
+	pip install -e ".[parse]"
+
+install-all:
+	pip install -e ".[all]"
 
 clean:
 	rm -rf .pytest_cache src/*.egg-info build dist pocs

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ct-api"
+version = "0.1.0"
+description = "contest-triage Cloud API"
+requires-python = ">=3.10"
+dependencies = [
+    "contest-triage[parse]",
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
+    "psycopg[binary]>=3.1",
+    "pydantic-settings>=2.2",
+    "redis>=5",
+    "rq>=1.16",
+    "httpx>=0.27",
+    "python-multipart>=0.0.9",
+    "pyjwt[crypto]>=2.8",
+    "stripe>=9",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "fakeredis>=2.20"]
+
+[tool.setuptools.packages.find]
+include = ["ct_api*"]

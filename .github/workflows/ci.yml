@@ -16,9 +16,73 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: install
-        run: pip install -e ".[dev]"
+      - name: install with parsers
+        run: pip install -e ".[all]"
       - name: test
         run: pytest -q
       - name: demo runs
         run: PYTHONPATH=src python -m contest_triage.cli demo > /dev/null
+      - name: scan a fixture end to end
+        run: |
+          mkdir -p /tmp/fx/src
+          printf 'contract A { function f() external { require(a > 0); } }' > /tmp/fx/src/A.sol
+          PYTHONPATH=src python -m contest_triage.cli scan --scope /tmp/fx --out /tmp/triage.md
+          test -s /tmp/triage.md
+      - name: dry run builds prompts without a model
+        run: |
+          PYTHONPATH=src python -m contest_triage.cli scan --scope /tmp/fx --dry-run > /tmp/prompts.txt 2>/dev/null
+          grep -q "Constraint location" /tmp/prompts.txt
+
+  # The regex fallback is a supported path, so it gets its own job with no
+  # grammars installed. If this breaks, the tool stops working on machines
+  # without a compiler toolchain.
+  fallback:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install without parsers
+        run: pip install -e ".[dev]"
+      - name: test on the regex path
+        run: pytest -q
+      - name: scan still works
+        run: |
+          mkdir -p /tmp/fx/src
+          printf 'contract A { function f() external { require(a > 0); } }' > /tmp/fx/src/A.sol
+          PYTHONPATH=src python -m contest_triage.cli scan --scope /tmp/fx > /dev/null
+
+  # The hosted product: API + worker against SQLite and an inline queue, using
+  # locally generated keys and signed fixtures for Clerk, GitHub and Stripe.
+  saas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install engine, api and worker
+        run: pip install -e ".[all]" -e ./apps/api -e ./apps/worker
+      - name: test
+        run: pytest -q apps/api/tests apps/worker/tests
+      - name: migrations apply cleanly
+        run: |
+          DATABASE_URL=sqlite:////tmp/ct.db alembic -c infra/alembic.ini upgrade head
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+      - run: npx next typegen && npx tsc --noEmit
+      - run: npm run lint
+      - run: npm run build

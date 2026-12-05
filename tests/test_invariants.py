@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import pytest
-
 from contest_triage.invariants import (
     Invariant,
     InvariantKind,

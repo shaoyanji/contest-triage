@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "contest-triage"
-version = "0.0.1"
+version = "0.1.0"
 description = "Scope-to-findings triage for competitive smart contract audits"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,7 +19,24 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
+# Real parsing. Without these the tool falls back to regex and says so.
+parse = [
+    "tree-sitter>=0.22",
+    "tree-sitter-solidity>=1.2",
+    "tree-sitter-rust>=0.21",
+]
+# The constrained model pass. Without it the pass uses a deterministic
+# heuristic instead, so the tool still works offline.
+llm = ["gumloop-sdk>=0.1"]
 dev = ["pytest>=7", "pytest-cov"]
+# Everything, for development and CI.
+all = [
+    "tree-sitter>=0.22",
+    "tree-sitter-solidity>=1.2",
+    "tree-sitter-rust>=0.21",
+    "pytest>=7",
+    "pytest-cov",
+]
 
 [project.scripts]
 contest-triage = "contest_triage.cli:main"
@@ -28,6 +45,6 @@ contest-triage = "contest_triage.cli:main"
 where = ["src"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["src"]
+testpaths = ["tests", "apps/api/tests", "apps/worker/tests"]
+pythonpath = ["src", "apps/api", "apps/worker"]
 addopts = "-q"

@@ -8,3 +8,8 @@ dist/
 pocs/
 triage.md
 triage.json
+
+.env
+.env.local
+node_modules/
+.next/

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ct-worker"
+version = "0.1.0"
+description = "contest-triage Cloud scan worker"
+requires-python = ">=3.10"
+dependencies = ["ct-api", "contest-triage[parse]", "rq>=1.16", "redis>=5"]
+
+[tool.setuptools.packages.find]
+include = ["ct_worker*"]

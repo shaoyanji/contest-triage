@@ -1,0 +1,96 @@
+# Local stack: postgres, redis, migrations, api, worker, web.
+#   cp .env.example .env    # from the repo root
+#   docker compose -f infra/docker-compose.yml up --build
+name: contest-triage
+
+x-python: &python
+  image: contest-triage-python:dev
+  build:
+    context: ..
+    dockerfile: infra/docker/python.Dockerfile
+    args:
+      # Override if Docker Hub rate-limits you, e.g.
+      # PYTHON_IMAGE=public.ecr.aws/docker/library/python:3.12-slim
+      PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+  env_file:
+    - path: ../.env
+      required: false
+  environment: &python-env
+    DATABASE_URL: postgresql+psycopg://ct:ct@postgres:5432/ct
+    REDIS_URL: redis://redis:6379/0
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ct
+      POSTGRES_PASSWORD: ct
+      POSTGRES_DB: ct
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ct"]
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 30
+
+  migrate:
+    <<: *python
+    command: ["alembic", "-c", "infra/alembic.ini", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *python
+    ports: ["8000:8000"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 5s
+      retries: 20
+
+  worker:
+    <<: *python
+    command: ["python", "-m", "ct_worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    tmpfs:
+      - /tmp/ct-scans:size=2g,mode=1777
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/web.Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-slim}
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:-}
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      API_URL: http://api:8000
+    ports: ["3000:3000"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
