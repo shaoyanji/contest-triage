@@ -161,3 +161,6 @@ def test_poc_scaffold(client, make_org, upload_scan):
     assert r.status_code == 200, r.text
     assert r.json()["filename"].endswith(".t.sol")
     assert "function test" in r.json()["content"]
+    rescored = r.json()["candidate"]
+    assert rescored["id"] == cand["id"] and rescored["score"] > cand["score"]
+    assert any("PoC" in p["reason"] or "poc" in p["reason"].lower() for p in rescored["score_breakdown"])

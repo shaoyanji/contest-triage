@@ -54,9 +54,14 @@ export function CandidateExplorer({ scanId, candidates }: { scanId: string; cand
     start(async () => {
       const r = await setCandidateStatus(scanId, c.id, status);
       if (r.error || !r.data) return setError(r.error ?? "update failed");
-      const updated = r.data;
-      setRows((prev) => rerank(prev.map((x) => (x.id === c.id ? { ...x, ...updated, invariant: updated.invariant ?? x.invariant } : x))));
+      applyUpdate(r.data);
     });
+  }
+
+  function applyUpdate(updated: Candidate) {
+    setRows((prev) =>
+      rerank(prev.map((x) => (x.id === updated.id ? { ...x, ...updated, invariant: updated.invariant ?? x.invariant } : x))),
+    );
   }
 
   return (
@@ -194,6 +199,7 @@ export function CandidateExplorer({ scanId, candidates }: { scanId: string; cand
                     const r = await generatePoc(scanId, selected.id);
                     if (r.error || !r.data) return setError(r.error ?? "PoC failed");
                     setPoc(r.data);
+                    applyUpdate(r.data.candidate);
                   })
                 }
               >

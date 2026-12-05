@@ -24,7 +24,7 @@ export async function saveNotes(scanId: string, candidateId: string, notes: stri
 }
 
 export async function generatePoc(scanId: string, candidateId: string) {
-  return apiTry<{ filename: string; language: string; content: string }>(`/v1/scans/${scanId}/poc`, {
+  return apiTry<{ filename: string; language: string; content: string; candidate: Candidate }>(`/v1/scans/${scanId}/poc`, {
     method: "POST",
     body: JSON.stringify({ candidate_id: candidateId }),
   });

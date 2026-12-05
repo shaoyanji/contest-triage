@@ -380,7 +380,13 @@ def create_poc(
     row.poc_content = poc.content
     row.poc_path = poc.filename
     db.commit()
-    return PocOut(candidate_id=row.id, filename=poc.filename, language=poc.language.value, content=poc.content)
+    return PocOut(
+        candidate_id=row.id,
+        filename=poc.filename,
+        language=poc.language.value,
+        content=poc.content,
+        candidate=_candidate_out(row, {inv_row.id: inv_row} if inv_row else {}),
+    )
 
 
 @router.get("/scans/{scan_id}/diff")

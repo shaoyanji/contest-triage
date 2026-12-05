@@ -121,6 +121,7 @@ class PocOut(BaseModel):
     filename: str
     language: str
     content: str
+    candidate: CandidateOut
 
 
 class SuppressionCreate(BaseModel):
