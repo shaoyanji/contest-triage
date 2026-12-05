@@ -95,9 +95,10 @@ def checkout_url(db: Session, org: Org, plan: str, *, success_url: str, cancel_u
 
 
 def portal_url(db: Session, org: Org, *, return_url: str, settings: Settings | None = None) -> str:
+    stripe_client = client(settings)
     if not org.stripe_customer_id:
         raise ValueError("org has no Stripe customer yet")
-    session = client(settings).v1.billing_portal.sessions.create(
+    session = stripe_client.v1.billing_portal.sessions.create(
         params={"customer": org.stripe_customer_id, "return_url": return_url}
     )
     return session.url

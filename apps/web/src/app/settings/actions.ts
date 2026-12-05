@@ -29,5 +29,6 @@ export async function startCheckout(form: FormData) {
 
 export async function openPortal() {
   const r = await apiTry<{ url: string }>("/v1/billing/portal", { method: "POST" });
-  redirect(r.data ? r.data.url : `/settings?billing=${r.status === 503 ? "unavailable" : "error"}`);
+  const outcome = r.status === 503 ? "unavailable" : r.status === 409 ? "no_subscription" : "error";
+  redirect(r.data ? r.data.url : `/settings?billing=${outcome}`);
 }

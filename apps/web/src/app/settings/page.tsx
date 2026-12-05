@@ -39,6 +39,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
           <div id="billing" className="mt-5 border-t border-zinc-100 pt-4">
             {billing === "success" && <p className="mb-3 text-sm text-emerald-700">Payment received; your plan updates within a few seconds.</p>}
             {billing === "unavailable" && <p className="mb-3 text-sm text-red-600">Billing is not configured on this deployment yet.</p>}
+            {billing === "no_subscription" && <p className="mb-3 text-sm text-red-600">This org has no Stripe subscription to manage yet.</p>}
             {billing === "error" && <p className="mb-3 text-sm text-red-600">Stripe did not accept the request. Try again.</p>}
             {usage.plan === "free" ? (
               <div className="grid grid-cols-3 gap-3 text-sm">

@@ -193,3 +193,14 @@ def test_meter_event_failure_never_raises(stripe_env, db, make_org, monkeypatch)
     org.stripe_customer_id = "cus_test_1"
     monkeypatch.setattr(stripe_env, "request", lambda *a, **k: ("{}", 500, {}))
     assert stripe_billing.report_llm_usage(org, 3, uuid.uuid4()) is False
+def test_portal_reports_unconfigured_before_missing_customer(client, make_org, settings_env):
+    _, key = make_org(plan="pro")
+    r = client.post("/v1/billing/portal", headers=_auth(key))
+    assert r.status_code == 503 and "set STRIPE_" in r.json()["detail"]["message"]
+
+
+def test_portal_without_customer_is_409(client, make_org, stripe_env):
+    _, key = make_org(plan="pro")
+    r = client.post("/v1/billing/portal", headers=_auth(key))
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "no_subscription"
+    assert stripe_env.calls == []
