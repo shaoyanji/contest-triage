@@ -2,7 +2,9 @@
 
 **Scope-to-findings triage for competitive audits.**
 
-Point it at a contest repo. It extracts every constraint the code declares, turns them into a checklist of candidate findings, ranks those candidates by expected payout, and scaffolds a PoC test for the ones you confirm.
+Point it at a contest repo. It uses regexes to extract supported guard and assertion patterns, turns the matches into a checklist of candidate findings, and ranks them with a heuristic score. A separate command scaffolds a test for a candidate you supply.
+
+Example scan output (excerpt):
 
 ```
 $ contest-triage scan --scope ./morpho-midnight
@@ -11,6 +13,7 @@ $ contest-triage scan --scope ./morpho-midnight
 # Triage report: ./morpho-midnight
 
 **2 invariants extracted**, 2 candidates, 2 actionable.
+Status: new ×2
 
 ## Ranked candidates
 
@@ -26,24 +29,26 @@ In a competitive audit the bottleneck is not finding bugs. It is not drowning in
 
 Three things raise your signal-to-noise, and this tool does all three:
 
-1. **A checklist instead of a blank page.** Every `require`, `assert`, `revert` and Anchor `constraint` in scope becomes an explicit invariant with a file and line. You work through a list, not a hunch.
-2. **A ranking you can argue with.** Each candidate scores as a sum of named contributions, printed in the report. If you disagree with the order, you can see exactly which term to change.
-3. **A PoC stub per candidate.** A finding with a runnable failing test is worth several without one. The stub encodes the invariant as an assertion and leaves a marked TODO where the exploit goes.
+1. **A checklist instead of a blank page.** Each matched guard, assertion, revert, or Anchor account constraint becomes an invariant with a file and line. The checklist is a starting point, not an inventory of all constraints.
+2. **A ranking you can argue with.** Each score is a sum of named contributions. The Markdown report highlights the larger ones, and the JSON report gives the full breakdown.
+3. **A test stub on request.** The scaffold provides a test outline and TODOs. If you supply a matched location, it includes the invariant as a comment.
 
 ## What it extracts
 
 | Language | Constructs |
 | --- | --- |
-| Solidity | `require(...)` with and without messages, `assert(...)`, `revert(...)` |
-| Anchor / Rust | `require!(...)`, `assert!`/`assert_eq!`/`assert_ne!`, `#[account(...)]` constraints including `constraint =`, `has_one`, `owner`, `signer` |
+| Solidity | `require(...)` and `assert(...)` statements; `revert;`, `revert();`, and reverts with a string literal such as `revert("denied");` |
+| Anchor / Rust | `require!(...)` and `assert!`/`assert_eq!`/`assert_ne!` statements; `#[account(...)]` attributes matching `constraint`, `has_one`, `owner`, `signer`, `mut`, `init`, or `close` |
 
-Each invariant is classified, because the class changes how much it pays:
+Solidity custom-error reverts such as `revert Denied();` are not extracted, including when used after an `if`. For matched Solidity guards and reverts, the extractor records a string-literal message when captured.
 
-- **`access`** — an identity compared against an identity, e.g. `msg.sender == owner`. Usually the highest-value class.
-- **`bound`** — a value compared against a limit, e.g. `amount <= balances[msg.sender]`.
+Each invariant is classified, and its kind can affect the score:
+
+- **`access`** — a guard comparing two identities, e.g. `msg.sender == owner`, or a guard with an identity token and no comparison.
+- **`bound`** — a guard with a comparison not classified as access, e.g. `amount <= balances[msg.sender]`.
 - **`assert`** — an internal invariant the code claims always holds.
 - **`constraint`** — a declarative Anchor account constraint.
-- **`require`** — a plain guard with no comparison.
+- **`require`** — a plain guard with no comparison or recognized identity token.
 - **`revert`** — an explicit failure path.
 
 The classifier distinguishes identity from value on purpose: `msg.sender == owner` is access control, but `amount <= balances[msg.sender]` is a bound even though it mentions `msg.sender`. Getting that wrong would rank every balance check as an auth bug.
@@ -51,17 +56,17 @@ The classifier distinguishes identity from value on purpose: `msg.sender == owne
 ## How scoring works
 
 ```
-severity × 40  +  confidence × 25  +  ease × 15
+severity weight × 40  +  confidence × 25  +  (1 − difficulty) × 15
   − 10 if privileged  − 8 if conditional
-  + 12 if a PoC exists
-  + kind bonus (access 6, bound 5, assert 4, constraint 3, require 2)
+  + 12 if the candidate has a nonempty PoC reference
+  + kind bonus (access 6, bound 5, assert 4, constraint 3, require 2, revert 0)
   + 10 if confirmed
   − 100 if known or rejected
 ```
 
-The weights encode contest reality: a critical, easy, confirmed bug with a PoC outranks a high-severity bug that needs a privileged caller and an unlikely precondition. Known and rejected findings score negative so they fall out of the actionable list entirely.
+Severity weights are `critical` 1.0, `high` 0.75, `medium` 0.5, `low` 0.25, and `info` 0.1. The actionable list includes only `new`, `investigating`, and `confirmed` candidates, regardless of score. `known` and `rejected` candidates appear under “Dropped” in Markdown and remain in the ranked JSON output.
 
-Every term is printed in the report's "Why" column, so the ranking is auditable rather than magic.
+Markdown's “Why” column shows contributions of at least 5 points in absolute value, rounded to whole points. JSON includes all recorded contributions in `score_breakdown`.
 
 ## Install
 
@@ -74,7 +79,7 @@ Python 3.10+, no runtime dependencies.
 ## Usage
 
 ```sh
-# extract every invariant in scope and rank them
+# extract supported patterns in scope and rank the resulting candidates
 contest-triage scan --scope ./repo --out triage.md --json triage.json
 
 # scaffold a PoC for one candidate
@@ -92,14 +97,20 @@ contest-triage poc --scope ./repo --title "authority not enforced" \
 contest-triage demo
 ```
 
-Scope defaults: `**/*.sol` and `**/*.rs`, excluding `node_modules`, `target`, `lib`, `test`, `tests`, `mocks` and `*.t.sol`. Those are the directories contest scopes normally exclude, and getting them wrong means you waste time on dependencies.
+`scan` prints Markdown to stdout unless `--out` is supplied, and prints the extraction summary to stderr. Add `--json` to write a JSON report. `demo` prints Markdown for the built-in fixture and also accepts `--json`.
+
+`poc` accepts an optional `--location` matching an extracted `file:line`; it exits with an error if the supplied location was not extracted. Without a location it generates a stub with a generic assertion TODO.
+
+Scope defaults: scan `**/*.sol` and `**/*.rs`. The default exclusions skip `*.t.sol` files and files directly inside `node_modules`, `target`, `lib`, `test`, `tests`, or `mocks`; the directory patterns do not prune nested subdirectories.
 
 ## Library use
 
 ```python
+from pathlib import Path
+
 from contest_triage import Scope, extract_from_scope, Candidate, Severity, TriageReport
 
-invariants = extract_from_scope(Scope(root="./repo"))
+invariants = extract_from_scope(Scope(root=Path("./repo")))
 report = TriageReport(scope_name="my-contest", invariants=invariants)
 
 report.candidates.append(
@@ -118,20 +129,20 @@ print(report.to_markdown())
 
 ## Design notes
 
-**Regex, not a parser.** v0.0.1 uses regexes over source text. That is a deliberate trade: it works on any Solidity or Rust version without a compiler, needs no toolchain, and is fast enough to run over a whole contest repo in under a second. It will miss constraints split across unusual formatting. A tree-sitter pass is the v0.2.0 upgrade.
+**Regex, not a parser.** Extraction runs on source text without a Solidity or Rust compiler. The patterns can miss unsupported syntax or formatting, and they can match text in comments. Function labels are inferred from the nearest preceding function declaration matched by the regex, not from parsed scope. Tree-sitter parsing is planned for v0.1.0.
 
 **It does not claim to find bugs.** `scan` produces candidates at `info` severity with low confidence. The tool's job is to give you the checklist and the ranking; deciding what is real is yours. A tool that pretends otherwise would be lying to you about your own contest performance.
 
-**The PoC is a scaffold, not an exploit.** It writes the imports, the setup, the assertion that encodes the invariant, and a TODO. Writing the exploit is the part that requires understanding the protocol.
+**The PoC is a scaffold, not an exploit.** The generated Foundry or Anchor test needs project-specific setup and assertions before it can verify anything.
 
 ## Status: v0.0.1
 
 Working today:
 
-- Solidity extraction: `require`, `assert`, `revert`, with messages and enclosing function
+- Solidity extraction: supported `require`, `assert`, and `revert` forms, with file and line, captured messages, and inferred function labels
 - Anchor extraction: `require!`, `assert!` family, `#[account(...)]` constraints
 - invariant classification into six kinds, with identity-vs-value disambiguation
-- scope resolution with contest-standard exclusions
+- scope resolution with default include and exclude patterns
 - explainable scoring with a printed breakdown
 - Foundry and Anchor PoC scaffolding
 - markdown and JSON reports
@@ -147,6 +158,7 @@ Not in v0.0.1 (see [ROADMAP.md](ROADMAP.md)):
 ## Development
 
 ```sh
+pip install -e ".[dev]"
 make test     # pytest
 make demo     # the built-in fixture
 ```

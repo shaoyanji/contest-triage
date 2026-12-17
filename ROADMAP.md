@@ -4,10 +4,10 @@
 
 The checklist and the ranking. Everything a contest hour needs before you start reading code.
 
-- [x] Solidity extraction: `require`, `assert`, `revert`, with messages and enclosing function
+- [x] regex-based Solidity extraction for supported `require`, `assert`, and `revert` forms, with captured messages and inferred function labels (see [coverage and limitations](README.md#what-it-extracts))
 - [x] Anchor extraction: `require!`, `assert!` family, `#[account(...)]` constraints
 - [x] six-way invariant classification with identity-vs-value disambiguation
-- [x] scope resolution with contest-standard exclusions
+- [x] scope resolution with default include and exclude patterns
 - [x] explainable scoring with a printed per-term breakdown
 - [x] Foundry and Anchor PoC scaffolding
 - [x] markdown and JSON reports
@@ -31,7 +31,7 @@ The checklist and the ranking. Everything a contest hour needs before you start 
 
 - [ ] parse a contest README's "known issues" section into a suppression list
 - [ ] pull existing submissions from a contest API where one exists
-- [ ] auto-mark candidates that overlap a known issue as `known` so they drop out of the ranking
+- [ ] auto-mark candidates that overlap a known issue as `known` so they drop out of the actionable ranking
 - [ ] learn the suppression patterns across contests
 
 ## v0.4.0 — LLM pass
@@ -45,4 +45,4 @@ The checklist and the ranking. Everything a contest hour needs before you start 
 
 - Automatic submission. You write the finding; this tool gets you to it faster.
 - Exploit generation. The PoC is a scaffold with a TODO, deliberately.
-- Being right. It extracts what the code claims, not what the code does. A wrong invariant in the source produces a wrong candidate, and that is information too.
+- Proving correctness. It matches source patterns; it does not verify that a constraint holds or that a candidate is a bug.
